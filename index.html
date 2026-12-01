@@ -79,6 +79,25 @@ select.map{font-family:inherit;padding:4px 6px;border-radius:8px;border:1px soli
 .spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px;margin-left:6px}
 @keyframes sp{to{transform:rotate(360deg)}}
 a.ext{color:var(--brand2);text-decoration:none;font-size:13px}
+.daynav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.daynav input{font-family:inherit;font-size:15px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:10px}
+.daynav button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 12px;font-size:14px}
+.chart{display:flex;align-items:flex-end;gap:6px;height:170px;padding:22px 4px 0;border-bottom:1px solid #cfd6df}
+.chart .col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;cursor:pointer;position:relative;padding:0;border:0;background:none}
+.chart .b{width:70%;max-width:34px;background:#2d6aa3;border-radius:4px 4px 0 0;min-height:2px}
+.chart .col.sel .b{background:#173b5c}
+.chart .col:hover .b{background:#3f82c2}
+.chart .v{font-size:12px;color:var(--ink);font-weight:700;margin-bottom:3px;min-height:15px}
+.xl{display:flex;gap:6px;padding:4px 4px 0}
+.xl span{flex:1;text-align:center;font-size:11px;color:var(--mute);line-height:1.3}
+.xl span.sel{color:var(--ink);font-weight:700}
+.heat{border-collapse:separate;border-spacing:2px;width:100%;font-size:12px}
+.heat th{background:none;font-weight:500;color:var(--mute);padding:2px;text-align:center;position:static}
+.heat th.cn{text-align:right;color:var(--ink);font-weight:700;padding-left:8px;white-space:nowrap}
+.heat td{text-align:center;border:0;border-radius:4px;padding:5px 0;cursor:pointer;min-width:26px}
+.heat td.selc{outline:2px solid #173b5c}
+.hint{font-size:12px;color:var(--mute);margin-top:6px}
+details.sub{margin:4px 0} details.sub summary{cursor:pointer}
 @media(max-width:700px){.cols{grid-template-columns:1fr} main{padding:12px}}
 @media print{header{position:static}.hbtn{display:none}}
 </style>
@@ -177,6 +196,7 @@ function header(){
   var r=st.running?'<span class="spin"></span>מעדכן… '+(st.idx||0)+'/'+(st.total||'?'):'🔄 רענן עכשיו';
   return '<header><h1>📊 לוח בקרה – Classroom נעם<small>עודכן: '+esc(up)+'</small></h1>'+
    '<select class="hbtn" id="period"><option value="all">כל המטלות</option><option value="30">30 הימים האחרונים</option><option value="7">7 הימים האחרונים</option></select>'+
+   '<button class="hbtn" id="daybtn">📅 יומי</button>'+
    '<button class="hbtn" id="refresh" '+(st.running?'disabled':'')+'>'+r+'</button>'+
    '<button class="hbtn" id="print">🖨 הדפסה</button><button class="hbtn" id="logout">יציאה</button></header>';
 }
@@ -185,6 +205,7 @@ function wireHeader(){
   $('period').onchange=function(){PERIOD=this.value;sessionStorage.setItem('cdPeriod',PERIOD);render();};
   $('refresh').onclick=function(){ this.disabled=true; call('refresh').then(function(st){DATA.status=st;render();poll();}); };
   $('print').onclick=function(){window.print();};
+  $('daybtn').onclick=function(){go({name:'day',day:VIEW.day||todayStr()});};
   $('logout').onclick=function(){sessionStorage.removeItem('cdTok');TOK='';showLogin();};
 }
 var polling=false;
@@ -205,6 +226,7 @@ function render(){
   if(VIEW.name==='class') renderClass(VIEW.key);
   else if(VIEW.name==='work') renderWork(VIEW);
   else if(VIEW.name==='un') renderUnassigned();
+  else if(VIEW.name==='day') renderDay(VIEW.day);
   else renderHome();
   window.scrollTo(0,0);
   if(DATA.status&&DATA.status.running) poll();
@@ -330,6 +352,82 @@ function renderUnassigned(){
       if(v==='skip'){c.skip=true;} else {c.grade=v.charAt(0);c.num=Number(v.slice(1));c.manual=true;} renderUnassigned(); });
   };});
   Array.prototype.forEach.call(document.querySelectorAll('[data-un]'),function(a){a.onclick=function(e){e.preventDefault(); call('setMap',{courseId:a.dataset.un,value:''}).then(load);};});
+}
+
+
+/* ---------- יומי ---------- */
+var DOW=['א','ב','ג','ד','ה','ו','ש'];
+function localDay(iso){ return iso ? new Date(iso).toLocaleDateString('sv-SE',{timeZone:'Asia/Jerusalem'}) : ''; }
+function todayStr(){ return new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Jerusalem'}); }
+function addDays(s,n){ var d=new Date(s+'T12:00:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); }
+function dayLabel(s){ var d=new Date(s+'T12:00:00'); return "יום "+DOW[d.getDay()]+"' "+d.getDate()+'.'+(d.getMonth()+1); }
+function classList(){
+  var m=byClass().m;
+  return Object.keys(m).sort(function(a,b){return GRADES.indexOf(a.charAt(0))-GRADES.indexOf(b.charAt(0))||Number(a.slice(1))-Number(b.slice(1));})
+    .map(function(k){return {k:k,cs:m[k]};});
+}
+/** לכל כיתה ולכל יום: הגשות, מטלות שפורסמו */
+function dayStats(){
+  var S={};
+  classList().forEach(function(x){
+    var o=S[x.k]={sub:{},pub:{}};
+    x.cs.forEach(function(c){ c.works.forEach(function(w){
+      var pd=localDay(w.created); (o.pub[pd]=o.pub[pd]||[]).push({c:c,w:w});
+      (w.dt||[]).forEach(function(t,j){ if(!t) return; var d=t.slice(0,10); (o.sub[d]=o.sub[d]||[]).push({c:c,w:w,i:w.d[j],t:t.slice(11)}); });
+    }); });
+  });
+  return S;
+}
+function renderDay(day){
+  day=day||todayStr(); VIEW.day=day;
+  var S=dayStats(), CL=classList(), days=[]; for(var i=13;i>=0;i--) days.push(addDays(day,-i));
+  var totSub=0, totPub=0, studs={}, active=0;
+  CL.forEach(function(x){ var s=S[x.k].sub[day]||[], p=S[x.k].pub[day]||[]; totSub+=s.length; totPub+=p.length; if(s.length||p.length) active++;
+    s.forEach(function(e){studs[x.k+'|'+e.c.students[e.i]]=1;}); });
+  var h='<div class="crumbs"><a id="home">כל הכיתות</a> › יומי</div>';
+  h+='<div class="daynav"><button id="prev">→ יום קודם</button><input type="date" id="dpick" value="'+day+'" max="'+todayStr()+'"><button id="next">יום הבא ←</button><button id="tday">היום</button><b style="margin-right:8px">'+dayLabel(day)+'</b></div>';
+  h+='<div class="totals">'+tot(totPub,'מטלות שפורסמו ביום הזה')+tot(totSub,'הגשות ביום הזה')+tot(Object.keys(studs).length,'תלמידים שהגישו')+tot(active+' / '+CL.length,'כיתות עם פעילות')+'</div>';
+  // גרף 14 ימים
+  var per=days.map(function(d){ var n=0; CL.forEach(function(x){ n+=(S[x.k].sub[d]||[]).length; }); return n; });
+  var mx=Math.max.apply(null,per.concat([1]));
+  h+='<div class="panel"><h3>הגשות בכל יום – 14 ימים</h3><div class="chart">';
+  days.forEach(function(d,i){ var lab=(d===day||per[i]===mx&&mx>0)?per[i]:'';
+    h+='<button class="col'+(d===day?' sel':'')+'" data-d="'+d+'" title="'+dayLabel(d)+': '+per[i]+' הגשות"><span class="v">'+lab+'</span><span class="b" style="height:'+(per[i]/mx*100)+'%"></span></button>'; });
+  h+='</div><div class="xl">'; days.forEach(function(d){ var x=new Date(d+'T12:00:00'); h+='<span class="'+(d===day?'sel':'')+'">'+DOW[x.getDay()]+"'<br>"+x.getDate()+'.'+(x.getMonth()+1)+'</span>'; });
+  h+='</div><div class="hint">לחיצה על עמודה פותחת את היום הזה.</div></div>';
+  // מפת חום
+  var hm=0; CL.forEach(function(x){ days.forEach(function(d){ hm=Math.max(hm,(S[x.k].sub[d]||[]).length); }); });
+  h+='<div class="panel"><h3>הגשות לפי כיתה ויום</h3><div style="overflow-x:auto"><table class="heat"><tr><th></th>';
+  days.forEach(function(d){ var x=new Date(d+'T12:00:00'); h+='<th>'+DOW[x.getDay()]+"'<br>"+x.getDate()+'.'+(x.getMonth()+1)+'</th>'; });
+  h+='</tr>';
+  CL.forEach(function(x){ h+='<tr><th class="cn">'+classLabel(x.k)+'</th>';
+    days.forEach(function(d){ var n=(S[x.k].sub[d]||[]).length, a=n?0.15+0.85*n/hm:0;
+      var bg=n?'rgba(31,78,121,'+a.toFixed(2)+')':'#f1eee8', fg=a>0.55?'#fff':'#1f2a37';
+      h+='<td class="'+(d===day?'selc':'')+'" data-d="'+d+'" style="background:'+bg+';color:'+fg+'" title="'+classLabel(x.k)+' · '+dayLabel(d)+': '+n+' הגשות">'+(n||'')+'</td>'; });
+    h+='</tr>'; });
+  h+='</table></div><div class="hint">ככל שהמשבצת כהה יותר, היו יותר הגשות. לחיצה על משבצת פותחת את היום.</div></div>';
+  // פירוט היום
+  h+='<div class="panel"><h3>מה היה ב'+dayLabel(day)+'</h3>';
+  var any=false;
+  CL.forEach(function(x){
+    var s=S[x.k].sub[day]||[], p=S[x.k].pub[day]||[]; if(!s.length&&!p.length) return; any=true;
+    h+='<div class="teacher"><h4>כיתה '+classLabel(x.k)+' <span class="muted" style="font-weight:400;font-size:14px">· '+p.length+' מטלות חדשות · '+s.length+' הגשות</span></h4>';
+    if(p.length){ h+='<div style="margin-bottom:6px"><b>פורסמו:</b> '+p.map(function(e){ return '<span class="tag">'+esc(e.w.title)+' – '+esc(e.c.tname[e.w.by]||'')+'</span>'; }).join(' ')+'</div>'; }
+    var byW={}; s.forEach(function(e){ (byW[e.w.id]=byW[e.w.id]||{e:e,l:[]}).l.push(e); });
+    Object.keys(byW).forEach(function(id){ var g=byW[id];
+      h+='<details class="sub"><summary><b>'+g.l.length+'</b> הגישו את "'+esc(g.e.w.title)+'" <span class="muted">('+esc(g.e.c.tname[g.e.w.by]||'')+')</span></summary><div class="muted" style="padding:4px 18px">'+
+        g.l.sort(function(a,b){return a.t<b.t?-1:1;}).map(function(e){return esc(e.c.students[e.i])+' <span style="font-size:12px">'+e.t+'</span>';}).join(' · ')+'</div></details>'; });
+    h+='</div>';
+  });
+  if(!any) h+='<div class="muted">לא פורסמו מטלות ולא היו הגשות ביום הזה.</div>';
+  h+='</div>';
+  $('main').innerHTML=h;
+  $('home').onclick=function(){go({name:'home'});};
+  $('prev').onclick=function(){go({name:'day',day:addDays(day,-1)});};
+  $('next').onclick=function(){ if(day<todayStr()) go({name:'day',day:addDays(day,1)}); };
+  $('tday').onclick=function(){go({name:'day',day:todayStr()});};
+  $('dpick').onchange=function(){ if(this.value) go({name:'day',day:this.value}); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-d]'),function(el){el.onclick=function(){go({name:'day',day:el.dataset.d});};});
 }
 
 if(TOK) load(); else showLogin();
