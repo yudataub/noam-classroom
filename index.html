@@ -196,7 +196,7 @@ function header(){
   var r=st.running?'<span class="spin"></span>מעדכן… '+(st.idx||0)+'/'+(st.total||'?'):'🔄 רענן עכשיו';
   return '<header><h1>📊 לוח בקרה – Classroom נעם<small>עודכן: '+esc(up)+'</small></h1>'+
    '<select class="hbtn" id="period"><option value="all">כל המטלות</option><option value="30">30 הימים האחרונים</option><option value="7">7 הימים האחרונים</option></select>'+
-   '<button class="hbtn" id="daybtn">📅 יומי</button>'+
+   '<button class="hbtn" id="daybtn">📅 יומי</button><button class="hbtn" id="mashbtn">📝 משו"ב</button>'+
    '<button class="hbtn" id="refresh" '+(st.running?'disabled':'')+'>'+r+'</button>'+
    '<button class="hbtn" id="print">🖨 הדפסה</button><button class="hbtn" id="logout">יציאה</button></header>';
 }
@@ -206,6 +206,7 @@ function wireHeader(){
   $('refresh').onclick=function(){ this.disabled=true; call('refresh').then(function(st){DATA.status=st;render();poll();}); };
   $('print').onclick=function(){window.print();};
   $('daybtn').onclick=function(){go({name:'day',day:VIEW.day||todayStr()});};
+  $('mashbtn').onclick=function(){go({name:'mashov'});};
   $('logout').onclick=function(){sessionStorage.removeItem('cdTok');TOK='';showLogin();};
 }
 var polling=false;
@@ -227,6 +228,7 @@ function render(){
   else if(VIEW.name==='work') renderWork(VIEW);
   else if(VIEW.name==='un') renderUnassigned();
   else if(VIEW.name==='day') renderDay(VIEW.day);
+  else if(VIEW.name==='mashov') renderMashov(VIEW.mday);
   else renderHome();
   window.scrollTo(0,0);
   if(DATA.status&&DATA.status.running) poll();
@@ -428,6 +430,46 @@ function renderDay(day){
   $('tday').onclick=function(){go({name:'day',day:todayStr()});};
   $('dpick').onchange=function(){ if(this.value) go({name:'day',day:this.value}); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-d]'),function(el){el.onclick=function(){go({name:'day',day:el.dataset.d});};});
+}
+
+/* ---------- משו"ב: מי עדכן הזנת שיעורים (תמונת מצב ב-16:00, נשלחת מהמחשב) ---------- */
+var MASH=null;
+function mashSplit(r){
+  var rows=r.rows||[], full=[], part=[], none=[];
+  rows.forEach(function(x){ if(x.reported>=x.total&&x.reported>0) full.push(x); else if(x.reported>0) part.push(x); else none.push(x); });
+  var tot=0, rep=0; rows.forEach(function(x){tot+=x.total; rep+=Math.min(x.reported,x.total);});
+  return {rows:rows, full:full, part:part, none:none, tot:tot, rep:rep, upd:full.length+part.length};
+}
+function renderMashov(day){
+  if(!MASH){ $('main').innerHTML='<div class="muted" style="padding:30px">טוען נתוני משו"ב…</div>';
+    call('mashov').then(function(s){MASH=JSON.parse(s);renderMashov(day);}).catch(function(e){$('main').innerHTML='<div class="err">'+esc(e.message||e)+'</div>';}); return; }
+  var ds=Object.keys(MASH.days||{}).sort();
+  var h='<div class="crumbs"><a id="home">כל הכיתות</a> › משו"ב – הזנת שיעורים</div>';
+  if(!ds.length){ $('main').innerHTML=h+'<div class="notice">עוד אין נתונים. הדוח נאסף כל יום א׳–ו׳ ב-16:00.</div>'; $('home').onclick=function(){go({name:'home'});}; return; }
+  if(!day||!MASH.days[day]) day=ds[ds.length-1]; VIEW.mday=day;
+  var r=MASH.days[day], S=mashSplit(r), i=ds.indexOf(day), at=(r.at||'').slice(11,16);
+  h+='<div class="daynav"><button id="mprev" '+(i>0?'':'disabled')+'>→ יום קודם</button><select id="mpick">'+ds.slice().reverse().map(function(d){return '<option value="'+d+'"'+(d===day?' selected':'')+'>'+dayLabel(d)+'</option>';}).join('')+'</select><button id="mnext" '+(i<ds.length-1?'':'disabled')+'>יום הבא ←</button><b style="margin-right:8px">'+dayLabel(day)+' · מצב בשעה '+esc(at)+'</b></div>';
+  h+='<div class="totals">'+tot(S.upd+' / '+S.rows.length,'מורים שעדכנו')+tot(S.full.length,'עדכנו הכול')+tot(S.none.length,'לא עדכנו כלל')+tot(pct(S.rep,S.tot)+'%','שיעורים שהוזנו ('+S.rep+' מתוך '+S.tot+')')+'</div>';
+  // גרף: אחוז המורים שעדכנו, עד 14 הימים האחרונים שנאספו
+  var last=ds.slice(Math.max(0,i-13),i+1);
+  h+='<div class="panel"><h3>אחוז המורים שעדכנו עד 16:00 – לפי יום</h3><div class="chart">';
+  last.forEach(function(d){ var x=mashSplit(MASH.days[d]), v=pct(x.upd,x.rows.length);
+    h+='<button class="col'+(d===day?' sel':'')+'" data-md="'+d+'" title="'+dayLabel(d)+': '+x.upd+' מתוך '+x.rows.length+' מורים"><span class="v">'+v+'%</span><span class="b" style="height:'+v+'%"></span></button>'; });
+  h+='</div><div class="xl">'; last.forEach(function(d){ var x=new Date(d+'T12:00:00'); h+='<span class="'+(d===day?'sel':'')+'">'+DOW[x.getDay()]+"'<br>"+x.getDate()+'.'+(x.getMonth()+1)+'</span>'; });
+  h+='</div><div class="hint">לחיצה על עמודה פותחת את היום.</div></div>';
+  function list(title,color,arr,fmt){
+    return '<div class="panel" style="border-top:4px solid '+color+'"><h3>'+title+' ('+arr.length+')</h3>'+(arr.length?'<ol style="margin:0;padding-right:22px;line-height:1.9">'+arr.map(function(x){return '<li>'+esc(x.name)+' <span class="muted" style="font-size:13px">'+fmt(x)+'</span></li>';}).join('')+'</ol>':'<div class="muted">—</div>')+'</div>';
+  }
+  h+=list('❌ לא עדכנו','#c0392b',S.none,function(x){return x.total+' שיעורים במערכת';});
+  h+=list('🟡 עדכנו חלקית','#d4a017',S.part,function(x){return x.reported+' מתוך '+x.total;});
+  h+=list('✅ עדכנו הכול','#2e7d4f',S.full,function(x){return x.reported+' שיעורים';});
+  h+='<div class="hint">הנתונים מדוח "סטטיסטיקת הקלדות" במשו"ב, כפי שהיו בשעת האיסוף (בדרך כלל 16:00). מורה שאין לו שיעורים ביום לא מופיע.</div>';
+  $('main').innerHTML=h;
+  $('home').onclick=function(){go({name:'home'});};
+  $('mprev').onclick=function(){ if(i>0) go({name:'mashov',mday:ds[i-1]}); };
+  $('mnext').onclick=function(){ if(i<ds.length-1) go({name:'mashov',mday:ds[i+1]}); };
+  $('mpick').onchange=function(){ go({name:'mashov',mday:this.value}); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-md]'),function(el){el.onclick=function(){go({name:'mashov',mday:el.dataset.md});};});
 }
 
 if(TOK) load(); else showLogin();
